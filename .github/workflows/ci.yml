@@ -49,35 +49,37 @@ jobs:
         run: pytest -v
 
       - name: Verify localization files have no unfinished entries
+        shell: python
         run: |
-          python -c "
           import pathlib, sys
-          ts_files = list(pathlib.Path('.').glob('**/translations/*.ts'))
-          assert ts_files, 'No .ts files found'
-          bad = [str(p) for p in ts_files if 'type=\"unfinished\"' in p.read_text(encoding='utf-8')]
+          ts_files = list(pathlib.Path(".").glob("**/translations/*.ts"))
+          assert ts_files, "No .ts files found"
+          bad = [
+              str(p)
+              for p in ts_files
+              if 'type="unfinished"' in p.read_text(encoding="utf-8")
+          ]
           if bad:
-              print('Unfinished translations found in:', bad, file=sys.stderr)
+              print("Unfinished translations found in:", bad, file=sys.stderr)
               sys.exit(1)
-          print(f'Verified {len(ts_files)} .ts file(s) with 0 unfinished entries.')
-          "
+          print(f"Verified {len(ts_files)} .ts file(s) with 0 unfinished entries.")
 
       - name: Smoke test demo application
+        shell: python
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          python -c "
           import sys
           from PySide6.QtWidgets import QApplication
-          sys.path.insert(0, 'examples')
+          sys.path.insert(0, "examples")
           from demo_editor import DemoEditorWindow
           app = QApplication([])
           win = DemoEditorWindow()
-          win.set_language('ja')
+          win.set_language("ja")
           app.processEvents()
-          assert win.windowTitle() == 'デモエディタ'
-          win.set_language('en')
+          assert win.windowTitle() == "デモエディタ"
+          win.set_language("en")
           app.processEvents()
-          assert win.windowTitle() == 'Demo Editor'
+          assert win.windowTitle() == "Demo Editor"
           win.close()
-          print('Demo smoke test passed.')
-          "
+          print("Demo smoke test passed.")
