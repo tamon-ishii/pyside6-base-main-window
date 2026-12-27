@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, Iterator, TypeVar
 
-from PySide6.QtCore import QByteArray, QSettings, QStandardPaths
+from PySide6.QtCore import QByteArray, QLockFile, QSettings, QStandardPaths
 
 logger = logging.getLogger(__name__)
 
@@ -47,10 +48,12 @@ class SettingsStore:
         storage: SettingsStorage = SettingsStorage.NATIVE,
         ini_path: str | Path | None = None,
         portable_dir: str | Path | None = None,
+        lock_timeout_ms: int = 3000,
     ) -> None:
         self.organization = organization
         self.application = application
         self.requested_storage = storage
+        self._lock_timeout_ms = max(0, lock_timeout_ms)
 
         resolved_storage = storage
         resolved_ini: Path | None = Path(ini_path) if ini_path is not None else None
@@ -92,6 +95,45 @@ class SettingsStore:
     def storage_path(self) -> str:
         """Return the underlying file path or registry path used by QSettings."""
         return self.settings.fileName()
+
+    @property
+    def lock_file_path(self) -> Path | None:
+        """Return the QLockFile path when using INI storage, or None for Native storage.
+
+        Uses '.merge.lock' rather than '.lock' because QSettings(IniFormat) uses '<path>.lock'
+        internally during sync().
+        """
+        if self.storage != SettingsStorage.INI:
+            return None
+        return Path(f"{self.storage_path}.merge.lock")
+
+    @contextmanager
+    def locked(self, timeout_ms: int | None = None) -> Iterator[bool]:
+        """
+        Acquire a short-lived cross-process QLockFile when using INI storage.
+
+        Yields True if the lock was acquired (or not needed for NATIVE storage),
+        False if lock acquisition timed out.
+        """
+        lock_path = self.lock_file_path
+        if lock_path is None:
+            yield True
+            return
+
+        lock = QLockFile(str(lock_path))
+        lock.setStaleLockTime(10_000)
+        wait = self._lock_timeout_ms if timeout_ms is None else max(0, timeout_ms)
+        acquired = lock.tryLock(wait)
+        if not acquired:
+            logger.warning(
+                "Timed out acquiring settings lock (%s); proceeding without lock.",
+                lock_path,
+            )
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                lock.unlock()
 
     def sync(self) -> None:
         """Flush pending changes and reload any updates written by other instances."""
@@ -164,14 +206,15 @@ class SettingsStore:
     ) -> Any:
         """
         Multi-instance safe JSON update:
-        syncs latest state from disk/registry, applies updater, saves, and syncs.
+        acquires QLockFile (for INI), syncs latest state, applies updater, saves, and syncs.
         """
-        self.sync()
-        current = self.get_json(key, default)
-        updated = updater(current)
-        self.set_json(key, updated)
-        self.sync()
-        return updated
+        with self.locked():
+            self.sync()
+            current = self.get_json(key, default)
+            updated = updater(current)
+            self.set_json(key, updated)
+            self.sync()
+            return updated
 
     def remove(self, key: str) -> None:
         self.settings.remove(key)

@@ -71,3 +71,35 @@ def test_resolve_resource_path_pyinstaller(monkeypatch, tmp_path: Path) -> None:
     bundled_dir.mkdir()
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     assert resolve_resource_path("translations") == bundled_dir
+
+
+def test_multi_window_language_sync(qapp, tmp_path: Path) -> None:
+    store1 = SettingsStore(
+        "TestOrg", "MultiWin1", storage=SettingsStorage.INI, ini_path=tmp_path / "m1.ini"
+    )
+    store2 = SettingsStore(
+        "TestOrg", "MultiWin2", storage=SettingsStorage.INI, ini_path=tmp_path / "m2.ini"
+    )
+    tm1 = TranslationManager(store=store1)
+    tm2 = TranslationManager(store=store2)
+
+    parent1 = QMenu()
+    parent2 = QMenu()
+    menu1 = tm1.attach_to_menu(parent1)
+    menu2 = tm2.attach_to_menu(parent2)
+
+    tm1.set_language("ja")
+    assert tm2.language_setting == "ja"
+    assert tm2.active_language == "ja"
+    assert menu1.title() == "言語"
+    assert menu2.title() == "言語"
+    checked_2 = [a.text() for a in menu2.actions() if a.isChecked()]
+    assert checked_2 == ["日本語"]
+
+    tm2.set_language("en")
+    assert tm1.language_setting == "en"
+    assert tm1.active_language == "en"
+    assert menu1.title() == "Language"
+    checked_1 = [a.text() for a in menu1.actions() if a.isChecked()]
+    assert checked_1 == ["English"]
+

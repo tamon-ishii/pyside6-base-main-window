@@ -93,6 +93,7 @@ class DemoEditorWindow(BaseMainWindow):
 
         self.view_menu = self.menuBar().addMenu("")
         self.attach_docks_menu(self.view_menu)
+        self.attach_toolbars_menu(self.view_menu)
         self.attach_layout_menu(self.view_menu)
 
         self.settings_menu = self.menuBar().addMenu("")

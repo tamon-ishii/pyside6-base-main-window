@@ -9,19 +9,22 @@ from PySide6.QtWidgets import QMainWindow, QMenu, QSplitter, QWidget
 from .layout_manager import LayoutManager
 from .recent_files import RecentFilesManager
 from .settings_store import SettingsStorage, SettingsStore
-from .theme_manager import ThemeManager, ThemeMode
+from .theme_manager import ThemeApplier, ThemeManager, ThemeMode
 from .translation_manager import TranslationManager
 
 
 class BaseMainWindow(QMainWindow):
     """
     Reusable QMainWindow base class providing:
-      - Localization (.qm) with English source default and System Locale auto-selection
-      - Registry / INI / Auto-Portable QSettings persistence
+      - Localization (.qm) with English source default, System Locale auto-selection,
+        and multi-window state synchronization
+      - Registry / INI / Auto-Portable QSettings persistence with QLockFile locking
       - Window geometry, state, Dock, ToolBar, and QSplitter persistence
-      - Named & built-in Dock/Splitter layout presets (save/load/delete/reset/import/export)
+      - Named & built-in Dock/Splitter layout presets
+        (save/update/rename/load/delete/reset/import/export)
+      - Dock & ToolBar visibility menus
       - Recent files menu with customizable wording and multi-instance sync/merge
-      - Theme switching (System / Light / Dark)
+      - Theme switching (System / Light / Dark) with custom theme applier hook
     """
 
     recent_file_requested = Signal(str)
@@ -47,6 +50,8 @@ class BaseMainWindow(QMainWindow):
         include_package_translations: bool = True,
         max_recent_files: int = 10,
         defer_geometry_restore: bool = False,
+        theme_applier: ThemeApplier | None = None,
+        use_qt_color_scheme: bool = True,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -82,6 +87,8 @@ class BaseMainWindow(QMainWindow):
         )
         self.theme = ThemeManager(
             store=self.store,
+            applier=theme_applier,
+            use_qt_color_scheme=use_qt_color_scheme,
             parent=self,
         )
 
@@ -139,6 +146,7 @@ class BaseMainWindow(QMainWindow):
         self.recent_files.rebuild_menu()
         self.layouts.rebuild_menu()
         self.layouts.rebuild_docks_menu()
+        self.layouts.rebuild_toolbars_menu()
 
     def _on_language_changed(self, active_lang: str) -> None:
         self._retranslate_all()
@@ -156,6 +164,19 @@ class BaseMainWindow(QMainWindow):
     def set_theme(self, mode: ThemeMode | str) -> ThemeMode:
         return self.theme.set_theme(mode)
 
+    def set_theme_applier(
+        self,
+        applier: ThemeApplier | None,
+        *,
+        use_qt_color_scheme: bool = True,
+        apply_immediately: bool = True,
+    ) -> None:
+        self.theme.set_theme_applier(
+            applier,
+            use_qt_color_scheme=use_qt_color_scheme,
+            apply_immediately=apply_immediately,
+        )
+
     def attach_theme_menu(
         self,
         parent_menu: QMenu,
@@ -163,12 +184,18 @@ class BaseMainWindow(QMainWindow):
     ) -> QMenu:
         return self.theme.attach_to_menu(parent_menu, before_action)
 
-    # --- Layout & Docks ---
+    # --- Layout, Docks & Toolbars ---
     def register_splitter(self, splitter: QSplitter, key: str | None = None) -> None:
         self.layouts.register_splitter(splitter, key)
 
     def register_builtin_layout(self, name: str, snapshot: dict | None = None) -> None:
         self.layouts.register_builtin_layout(name, snapshot)
+
+    def update_active_layout(self) -> bool:
+        return self.layouts.update_active_layout()
+
+    def rename_layout(self, old_name: str, new_name: str) -> bool:
+        return self.layouts.rename_layout(old_name, new_name)
 
     def attach_layout_menu(
         self,
@@ -183,6 +210,13 @@ class BaseMainWindow(QMainWindow):
         before_action: QAction | None = None,
     ) -> QMenu:
         return self.layouts.attach_docks_menu(parent_menu, before_action)
+
+    def attach_toolbars_menu(
+        self,
+        parent_menu: QMenu,
+        before_action: QAction | None = None,
+    ) -> QMenu:
+        return self.layouts.attach_toolbars_menu(parent_menu, before_action)
 
     # --- Recent Files ---
     def attach_recent_files_menu(

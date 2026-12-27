@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import weakref
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -49,10 +50,12 @@ class TranslationManager(QObject):
     - Default language setting is "system", following QLocale.system() with fallback to English.
     - Loads Qt base translations (qtbase_*.qm), package translations (base_window_*.qm),
       and user-provided qm_sources in priority order.
+    - Synchronizes language state and menu checkmarks across multiple windows in the same process.
     """
 
     language_changed = Signal(str)  # Active resolved language code (e.g., "ja", "en")
     _installed_translators: list[QTranslator] = []
+    _instances: weakref.WeakSet[TranslationManager] = weakref.WeakSet()
 
     def __init__(
         self,
@@ -85,6 +88,8 @@ class TranslationManager(QObject):
                 ("en", "English"),
                 ("ja", "日本語"),
             ]
+
+        TranslationManager._instances.add(self)
 
     def _all_qm_sources(self) -> list[tuple[str, Path]]:
         sources: list[tuple[str, Path]] = []
@@ -146,9 +151,16 @@ class TranslationManager(QObject):
                 return tr
         return None
 
+    def _sync_from_peer(self, lang_setting: str, active_lang: str) -> None:
+        """Sync state and menu checkmarks when another window changes the app language."""
+        self._current_setting = lang_setting
+        self._active_lang = active_lang
+        self.rebuild_menu()
+        self.language_changed.emit(active_lang)
+
     def set_language(self, lang: str = "system", save: bool = True) -> str:
         """
-        Apply a language at runtime.
+        Apply a language at runtime across the entire QApplication.
 
         Args:
             lang: "system" to follow OS locale, or a language/locale code like "ja", "en", "zh_CN".
@@ -200,6 +212,17 @@ class TranslationManager(QObject):
 
         self.rebuild_menu()
         self.language_changed.emit(self._active_lang)
+
+        # Synchronize other open windows in this process
+        for peer in list(TranslationManager._instances):
+            if peer is self:
+                continue
+            try:
+                peer._sync_from_peer(self._current_setting, self._active_lang)
+            except RuntimeError:
+                # Underlying Qt C++ object already deleted
+                pass
+
         return self._active_lang
 
     def set_menu_title(self, title: str | None) -> None:

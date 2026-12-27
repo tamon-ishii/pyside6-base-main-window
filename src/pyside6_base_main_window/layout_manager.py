@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QCoreApplication, QObject, Signal
@@ -29,7 +29,10 @@ LAYOUT_EXPORT_FORMAT = "pyside6-base-main-window-layouts"
 class LayoutMenuTexts:
     menu_title: str
     docks_menu_title: str
+    toolbars_menu_title: str
     save_action: str
+    update_action: str
+    rename_action: str
     delete_action: str
     reset_action: str
     export_action: str
@@ -37,12 +40,17 @@ class LayoutMenuTexts:
     empty_label: str
     modified_suffix: str
     builtin_suffix: str
+    incompatible_suffix: str
     save_dialog_title: str
     save_dialog_label: str
     overwrite_title: str
     overwrite_message: str
     builtin_protected_title: str
     builtin_protected_message: str
+    rename_dialog_title: str
+    rename_select_label: str
+    rename_new_label: str
+    rename_exists_message: str
     delete_dialog_title: str
     delete_dialog_label: str
     delete_confirm_message: str
@@ -58,9 +66,9 @@ class LayoutMenuTexts:
 class LayoutManager(QObject):
     """
     Manages window geometry, Dock/ToolBar state, QSplitter sizes,
-    named layout presets (save/select/delete/reset/import/export),
-    built-in read-only presets, modified-state detection,
-    multi-monitor off-screen recovery, and Dock visibility menus.
+    named layout presets (save/update/rename/select/delete/reset/import/export),
+    built-in read-only presets, version-mismatch handling, modified-state detection,
+    multi-monitor off-screen recovery, and Dock/ToolBar visibility menus.
     """
 
     layouts_changed = Signal()
@@ -89,8 +97,10 @@ class LayoutManager(QObject):
 
         self._menu: QMenu | None = None
         self._docks_menu: QMenu | None = None
+        self._toolbars_menu: QMenu | None = None
         self._custom_title: str | None = None
         self._custom_docks_title: str | None = None
+        self._custom_toolbars_title: str | None = None
         self._custom_texts: LayoutMenuTexts | None = None
 
     @staticmethod
@@ -98,7 +108,10 @@ class LayoutManager(QObject):
         return LayoutMenuTexts(
             menu_title=QCoreApplication.translate("LayoutManager", "Layouts"),
             docks_menu_title=QCoreApplication.translate("LayoutManager", "Docks"),
+            toolbars_menu_title=QCoreApplication.translate("LayoutManager", "Toolbars"),
             save_action=QCoreApplication.translate("LayoutManager", "Save Current Layout..."),
+            update_action=QCoreApplication.translate("LayoutManager", "Update Active Layout"),
+            rename_action=QCoreApplication.translate("LayoutManager", "Rename Layout..."),
             delete_action=QCoreApplication.translate("LayoutManager", "Delete Layout..."),
             reset_action=QCoreApplication.translate("LayoutManager", "Reset to Default"),
             export_action=QCoreApplication.translate("LayoutManager", "Export Layouts..."),
@@ -106,6 +119,7 @@ class LayoutManager(QObject):
             empty_label=QCoreApplication.translate("LayoutManager", "(No Saved Layouts)"),
             modified_suffix=QCoreApplication.translate("LayoutManager", " (Modified)"),
             builtin_suffix=QCoreApplication.translate("LayoutManager", " [Built-in]"),
+            incompatible_suffix=QCoreApplication.translate("LayoutManager", " (Incompatible)"),
             save_dialog_title=QCoreApplication.translate("LayoutManager", "Save Layout"),
             save_dialog_label=QCoreApplication.translate("LayoutManager", "Layout name:"),
             overwrite_title=QCoreApplication.translate("LayoutManager", "Overwrite Layout"),
@@ -116,6 +130,14 @@ class LayoutManager(QObject):
             builtin_protected_message=QCoreApplication.translate(
                 "LayoutManager",
                 "Layout '{name}' is a built-in layout and cannot be overwritten.",
+            ),
+            rename_dialog_title=QCoreApplication.translate("LayoutManager", "Rename Layout"),
+            rename_select_label=QCoreApplication.translate(
+                "LayoutManager", "Select layout to rename:"
+            ),
+            rename_new_label=QCoreApplication.translate("LayoutManager", "New layout name:"),
+            rename_exists_message=QCoreApplication.translate(
+                "LayoutManager", "Layout '{name}' already exists."
             ),
             delete_dialog_title=QCoreApplication.translate("LayoutManager", "Delete Layout"),
             delete_dialog_label=QCoreApplication.translate(
@@ -139,36 +161,14 @@ class LayoutManager(QObject):
 
     def _resolve_texts(self) -> LayoutMenuTexts:
         texts = self._custom_texts if self._custom_texts is not None else self._default_texts()
-        if self._custom_title is not None or self._custom_docks_title is not None:
-            texts = LayoutMenuTexts(
-                menu_title=self._custom_title or texts.menu_title,
-                docks_menu_title=self._custom_docks_title or texts.docks_menu_title,
-                save_action=texts.save_action,
-                delete_action=texts.delete_action,
-                reset_action=texts.reset_action,
-                export_action=texts.export_action,
-                import_action=texts.import_action,
-                empty_label=texts.empty_label,
-                modified_suffix=texts.modified_suffix,
-                builtin_suffix=texts.builtin_suffix,
-                save_dialog_title=texts.save_dialog_title,
-                save_dialog_label=texts.save_dialog_label,
-                overwrite_title=texts.overwrite_title,
-                overwrite_message=texts.overwrite_message,
-                builtin_protected_title=texts.builtin_protected_title,
-                builtin_protected_message=texts.builtin_protected_message,
-                delete_dialog_title=texts.delete_dialog_title,
-                delete_dialog_label=texts.delete_dialog_label,
-                delete_confirm_message=texts.delete_confirm_message,
-                export_dialog_title=texts.export_dialog_title,
-                import_dialog_title=texts.import_dialog_title,
-                json_filter=texts.json_filter,
-                import_done_title=texts.import_done_title,
-                import_done_message=texts.import_done_message,
-                import_error_title=texts.import_error_title,
-                import_error_message=texts.import_error_message,
-            )
-        return texts
+        overrides: dict[str, str] = {}
+        if self._custom_title is not None:
+            overrides["menu_title"] = self._custom_title
+        if self._custom_docks_title is not None:
+            overrides["docks_menu_title"] = self._custom_docks_title
+        if self._custom_toolbars_title is not None:
+            overrides["toolbars_menu_title"] = self._custom_toolbars_title
+        return replace(texts, **overrides) if overrides else texts
 
     def set_menu_title(self, title: str | None) -> None:
         self._custom_title = title
@@ -178,10 +178,15 @@ class LayoutManager(QObject):
         self._custom_docks_title = title
         self.rebuild_docks_menu()
 
+    def set_toolbars_menu_title(self, title: str | None) -> None:
+        self._custom_toolbars_title = title
+        self.rebuild_toolbars_menu()
+
     def set_texts(self, texts: LayoutMenuTexts | None) -> None:
         self._custom_texts = texts
         self.rebuild_menu()
         self.rebuild_docks_menu()
+        self.rebuild_toolbars_menu()
 
     # --- Splitter registration & widget diagnostics ---
     def register_splitter(self, splitter: QSplitter, key: str | None = None) -> None:
@@ -249,7 +254,10 @@ class LayoutManager(QObject):
         for sp in self._collect_splitters().values():
             self._watch_splitter(sp)
 
-    # --- Snapshots ---
+    # --- Snapshots & compatibility ---
+    def is_snapshot_compatible(self, snapshot: object) -> bool:
+        return isinstance(snapshot, dict) and snapshot.get("version") == self._version
+
     def capture_snapshot(self) -> dict:
         self._warn_unnamed_widgets()
         state_b64 = bytes(self._window.saveState(self._version).toBase64()).decode("ascii")
@@ -264,10 +272,10 @@ class LayoutManager(QObject):
         }
 
     def _apply_snapshot(self, snapshot: dict) -> bool:
-        if snapshot.get("version") != self._version:
+        if not self.is_snapshot_compatible(snapshot):
             logger.warning(
                 "Layout version mismatch: saved=%s, current=%s",
-                snapshot.get("version"),
+                snapshot.get("version") if isinstance(snapshot, dict) else None,
                 self._version,
             )
             return False
@@ -327,9 +335,10 @@ class LayoutManager(QObject):
         return True
 
     def save_last_state(self) -> None:
-        self._store.set_bytes("window/geometry", self._window.saveGeometry())
-        self._store.set_json("window/last_layout", self.capture_snapshot())
-        self._store.sync()
+        with self._store.locked():
+            self._store.set_bytes("window/geometry", self._window.saveGeometry())
+            self._store.set_json("window/last_layout", self.capture_snapshot())
+            self._store.sync()
 
     def restore_last_state(self, *, defer_geometry: bool = False) -> None:
         if self._default_snapshot is None:
@@ -362,6 +371,9 @@ class LayoutManager(QObject):
         self._ensure_on_screen()
 
     def _ensure_on_screen(self) -> None:
+        # Avoid calling move() on maximized or fullscreen windows, which can corrupt normal geometry
+        if self._window.isMaximized() or self._window.isFullScreen():
+            return
         frame = self._window.frameGeometry()
         for screen in QGuiApplication.screens():
             if screen.availableGeometry().intersects(frame):
@@ -374,7 +386,7 @@ class LayoutManager(QObject):
                 avail.center().y() - self._window.height() // 2,
             )
 
-    # --- User presets CRUD (multi-instance sync & merge) ---
+    # --- User presets CRUD (multi-instance QLockFile + sync/merge) ---
     def _load_user_presets(self, *, sync: bool = True) -> dict[str, dict]:
         if sync:
             self._store.sync()
@@ -383,14 +395,47 @@ class LayoutManager(QObject):
             return {}
         return {str(k): v for k, v in data.items() if isinstance(v, dict)}
 
-    def list_user_layouts(self, *, sync: bool = True) -> list[str]:
-        return list(self._load_user_presets(sync=sync).keys())
+    def list_user_layouts(self, *, sync: bool = True, compatible_only: bool = False) -> list[str]:
+        presets = self._load_user_presets(sync=sync)
+        if compatible_only:
+            return [k for k, v in presets.items() if self.is_snapshot_compatible(v)]
+        return list(presets.keys())
 
-    def list_layouts(self, *, sync: bool = True) -> list[str]:
+    def list_layouts(self, *, sync: bool = True, compatible_only: bool = False) -> list[str]:
         """Return all layout names (built-in first, then user-saved)."""
         builtins = self.list_builtin_layouts()
-        users = [name for name in self.list_user_layouts(sync=sync) if name not in self._builtin_presets]
+        users = [
+            name
+            for name in self.list_user_layouts(sync=sync, compatible_only=compatible_only)
+            if name not in self._builtin_presets
+        ]
         return builtins + users
+
+    def purge_incompatible_layouts(self) -> list[str]:
+        """Remove all saved user layouts whose version does not match LAYOUT_VERSION."""
+        removed: list[str] = []
+
+        def _purge(current: dict) -> dict:
+            if not isinstance(current, dict):
+                return {}
+            kept: dict[str, dict] = {}
+            for name, snap in current.items():
+                if self.is_snapshot_compatible(snap):
+                    kept[str(name)] = snap
+                else:
+                    removed.append(str(name))
+            return kept
+
+        self._store.update_json("layouts/presets", {}, _purge)
+        if self._active_layout in removed:
+            self._active_layout = ""
+            self._store.set_str("layouts/active", "")
+            self._store.sync()
+            self._set_modified(False)
+        if removed:
+            self.rebuild_menu()
+            self.layouts_changed.emit()
+        return removed
 
     @property
     def active_layout(self) -> str:
@@ -412,6 +457,52 @@ class LayoutManager(QObject):
         self._store.set_str("layouts/active", clean_name)
         self._store.sync()
         self._set_modified(False)
+        self.rebuild_menu()
+        self.layouts_changed.emit()
+        return True
+
+    def update_active_layout(self) -> bool:
+        """Overwrite the currently active user layout preset without prompting."""
+        if not self._active_layout or self._active_layout in self._builtin_presets:
+            return False
+        return self.save_layout(self._active_layout)
+
+    def rename_layout(self, old_name: str, new_name: str) -> bool:
+        """Rename a saved user layout preset while preserving ordering."""
+        clean_new = new_name.strip()
+        if (
+            not clean_new
+            or old_name == clean_new
+            or old_name in self._builtin_presets
+            or clean_new in self._builtin_presets
+        ):
+            return False
+
+        renamed = False
+
+        def _rename(current: dict) -> dict:
+            nonlocal renamed
+            if not isinstance(current, dict):
+                return {}
+            if old_name not in current or clean_new in current:
+                return dict(current)
+            rebuilt: dict[str, dict] = {}
+            for k, v in current.items():
+                if k == old_name:
+                    rebuilt[clean_new] = v
+                    renamed = True
+                else:
+                    rebuilt[k] = v
+            return rebuilt
+
+        self._store.update_json("layouts/presets", {}, _rename)
+        if not renamed:
+            return False
+
+        if self._active_layout == old_name:
+            self._active_layout = clean_new
+            self._store.set_str("layouts/active", clean_new)
+            self._store.sync()
         self.rebuild_menu()
         self.layouts_changed.emit()
         return True
@@ -463,12 +554,18 @@ class LayoutManager(QObject):
         file_path: str | Path,
         names: list[str] | None = None,
     ) -> list[str]:
-        """Export user layouts to a JSON file. Returns the list of exported names."""
+        """Export compatible user layouts to a JSON file. Returns exported names."""
         user_presets = self._load_user_presets(sync=True)
         if names is None:
-            selected = user_presets
+            selected = {
+                k: v for k, v in user_presets.items() if self.is_snapshot_compatible(v)
+            }
         else:
-            selected = {n: user_presets[n] for n in names if n in user_presets}
+            selected = {
+                n: user_presets[n]
+                for n in names
+                if n in user_presets and self.is_snapshot_compatible(user_presets[n])
+            }
 
         payload = {
             "format": LAYOUT_EXPORT_FORMAT,
@@ -504,7 +601,7 @@ class LayoutManager(QObject):
                 clean_name = str(name).strip()
                 if not clean_name or clean_name in self._builtin_presets:
                     continue
-                if not isinstance(snap, dict) or snap.get("version") != self._version:
+                if not self.is_snapshot_compatible(snap):
                     continue
                 if not overwrite and clean_name in presets:
                     continue
@@ -549,6 +646,21 @@ class LayoutManager(QObject):
         self.rebuild_docks_menu()
         return menu
 
+    def attach_toolbars_menu(
+        self,
+        parent_menu: QMenu,
+        before_action: QAction | None = None,
+    ) -> QMenu:
+        menu = QMenu("", parent_menu)
+        if before_action is not None:
+            parent_menu.insertMenu(before_action, menu)
+        else:
+            parent_menu.addMenu(menu)
+        self._toolbars_menu = menu
+        self._toolbars_menu.aboutToShow.connect(self.rebuild_toolbars_menu)
+        self.rebuild_toolbars_menu()
+        return menu
+
     def rebuild_docks_menu(self) -> None:
         if self._docks_menu is None:
             return
@@ -565,6 +677,22 @@ class LayoutManager(QObject):
         for dock in docks:
             self._docks_menu.addAction(dock.toggleViewAction())
 
+    def rebuild_toolbars_menu(self) -> None:
+        if self._toolbars_menu is None:
+            return
+        texts = self._resolve_texts()
+        self._toolbars_menu.setTitle(texts.toolbars_menu_title)
+        self._toolbars_menu.clear()
+
+        toolbars = self._window.findChildren(QToolBar)
+        if not toolbars:
+            empty_act = self._toolbars_menu.addAction(texts.empty_label)
+            empty_act.setEnabled(False)
+            return
+
+        for tb in toolbars:
+            self._toolbars_menu.addAction(tb.toggleViewAction())
+
     def rebuild_menu(self) -> None:
         if self._menu is None:
             return
@@ -573,7 +701,11 @@ class LayoutManager(QObject):
         self._menu.clear()
 
         builtins = self.list_builtin_layouts()
-        users = [n for n in self.list_user_layouts(sync=True) if n not in self._builtin_presets]
+        user_presets = self._load_user_presets(sync=True)
+        users = [n for n in user_presets.keys() if n not in self._builtin_presets]
+        compatible_users = [
+            n for n in users if self.is_snapshot_compatible(user_presets[n])
+        ]
 
         group = QActionGroup(self._menu)
         group.setExclusive(True)
@@ -593,22 +725,35 @@ class LayoutManager(QObject):
                 self._menu.addSeparator()
 
             for name in users:
-                label = name
-                if name == self._active_layout and self._is_modified:
-                    label = f"{label}{texts.modified_suffix}"
-                act = self._menu.addAction(label)
-                act.setCheckable(True)
-                act.setChecked(name == self._active_layout)
-                group.addAction(act)
-                act.triggered.connect(lambda _=False, n=name: self.load_layout(n))
+                compatible = self.is_snapshot_compatible(user_presets[name])
+                if compatible:
+                    label = name
+                    if name == self._active_layout and self._is_modified:
+                        label = f"{label}{texts.modified_suffix}"
+                    act = self._menu.addAction(label)
+                    act.setCheckable(True)
+                    act.setChecked(name == self._active_layout)
+                    group.addAction(act)
+                    act.triggered.connect(lambda _=False, n=name: self.load_layout(n))
+                else:
+                    act = self._menu.addAction(f"{name}{texts.incompatible_suffix}")
+                    act.setEnabled(False)
         else:
             empty_act = self._menu.addAction(texts.empty_label)
             empty_act.setEnabled(False)
 
         self._menu.addSeparator()
 
+        update_act = self._menu.addAction(texts.update_action)
+        update_act.setEnabled(self._active_layout in compatible_users)
+        update_act.triggered.connect(self.update_active_layout)
+
         save_act = self._menu.addAction(texts.save_action)
         save_act.triggered.connect(self.prompt_save_layout)
+
+        rename_act = self._menu.addAction(texts.rename_action)
+        rename_act.setEnabled(bool(users))
+        rename_act.triggered.connect(self.prompt_rename_layout)
 
         del_act = self._menu.addAction(texts.delete_action)
         del_act.setEnabled(bool(users))
@@ -621,7 +766,7 @@ class LayoutManager(QObject):
         self._menu.addSeparator()
 
         export_act = self._menu.addAction(texts.export_action)
-        export_act.setEnabled(bool(users))
+        export_act.setEnabled(bool(compatible_users))
         export_act.triggered.connect(self.prompt_export_layouts)
 
         import_act = self._menu.addAction(texts.import_action)
@@ -664,6 +809,51 @@ class LayoutManager(QObject):
                 return False
 
         return self.save_layout(clean_name)
+
+    def prompt_rename_layout(self) -> bool:
+        names = self.list_user_layouts(sync=True)
+        if not names:
+            return False
+        texts = self._resolve_texts()
+        default_idx = names.index(self._active_layout) if self._active_layout in names else 0
+        old_name, ok = QInputDialog.getItem(
+            self._window,
+            texts.rename_dialog_title,
+            texts.rename_select_label,
+            names,
+            default_idx,
+            False,
+        )
+        if not ok or not old_name:
+            return False
+
+        new_name, ok = QInputDialog.getText(
+            self._window,
+            texts.rename_dialog_title,
+            texts.rename_new_label,
+            text=old_name,
+        )
+        clean_new = new_name.strip()
+        if not ok or not clean_new or clean_new == old_name:
+            return False
+
+        if clean_new in self._builtin_presets:
+            QMessageBox.warning(
+                self._window,
+                texts.builtin_protected_title,
+                texts.builtin_protected_message.format(name=clean_new),
+            )
+            return False
+
+        if clean_new in self.list_user_layouts(sync=True):
+            QMessageBox.warning(
+                self._window,
+                texts.rename_dialog_title,
+                texts.rename_exists_message.format(name=clean_new),
+            )
+            return False
+
+        return self.rename_layout(old_name, clean_new)
 
     def prompt_delete_layout(self) -> bool:
         names = self.list_user_layouts(sync=True)

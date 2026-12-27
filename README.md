@@ -7,23 +7,23 @@ PySide6 の `QMainWindow` を継承した、実務向けの再利用可能なベ
 - **多言語化（`.qm` ローカライズ）**
   - ソース文字列は標準英語、初回起動時はシステム言語（`QLocale.system()`）を自動選択し、該当翻訳がなければ英語へフォールバック
   - Qt 標準翻訳（`qtbase_*.qm`）、本パッケージ同梱の日本語翻訳（`base_window_ja.qm`）、アプリ固有 `.qm` の 3 層読み込み
-  - 実行時の言語切替メニュー（`System Default` / `English` / `日本語` ...）と `retranslate_ui()` フック
+  - 実行時の言語切替メニュー（`System Default` / `English` / `日本語` ...）と `retranslate_ui()` フック、**同一プロセス内の複数ウィンドウ間での言語状態・チェック状態の自動同期**
   - `*.qm` 自動検出（`auto_discover_languages=True`）および PyInstaller (`sys._MEIPASS`) パス解決対応
 - **設定保存先（レジストリ / INI / ポータブル自動検出）**
   - `SettingsStorage.NATIVE`（Windows レジストリ / macOS plist / Linux conf）
   - `SettingsStorage.INI`（任意パスまたは `AppConfigLocation`）
   - `SettingsStorage.AUTO_PORTABLE`（実行ファイル横に `<application>.ini` があれば自動的に INI モード）
   - Base64 / JSON / 型付きゲッターにより INI 特有の型崩れを防止
-  - **複数インスタンス起動対応**: 履歴やレイアウトプリセットの保存時に最新設定を `sync()` 再読込してマージ
+  - **複数インスタンス起動対応**: INI ファイルへの更新時に `QLockFile` でプロセス間排他ロックを取得し、最新設定を `sync()` 再読込してマージ
 - **ウィンドウ位置・ステート・Dock・Splitter 永続化 & レイアウトプリセット管理**
   - 終了時のウィンドウ位置・サイズ・Dock・ToolBar・登録済み `QSplitter` 状態の自動保存と復元
-  - マルチモニター切断時の画面外防止ガード、マルチ DPI 環境向け初回 `showEvent` 遅延復元オプション（`defer_geometry_restore=True`）
-  - `objectName` 未設定の `QDockWidget` / `QToolBar` に対する警告ログ、レイアウトバージョニング（`LAYOUT_VERSION`）
-  - **名前付きレイアウトプリセットの保存・選択・削除・デフォルト復元**
+  - マルチモニター切断時の画面外防止ガード（最大化・フルスクリーン時は誤移動を防止）、マルチ DPI 環境向け初回 `showEvent` 遅延復元オプション（`defer_geometry_restore=True`）
+  - `objectName` 未設定の `QDockWidget` / `QToolBar` に対する警告ログ、レイアウトバージョニング（`LAYOUT_VERSION`・非互換プリセットの無効化表示および一括削除 `purge_incompatible_layouts()`）
+  - **名前付きレイアウトプリセットの保存・上書き更新・リネーム・選択・削除・デフォルト復元**
   - 削除・上書き不可の**標準（組み込み）プリセット**登録（`register_builtin_layout`）
   - プリセット適用後のユーザー変更検知（`(Modified)` 表示 / `layout_modified_changed` シグナル）
   - レイアウトプリセットの **JSON エクスポート / インポート**
-  - 全 `QDockWidget` の表示切替メニュー自動生成（`attach_docks_menu`）
+  - 全 `QDockWidget` / `QToolBar` の表示切替メニュー自動生成（`attach_docks_menu` / `attach_toolbars_menu`）
 - **最近読んだファイル（Recent Files）**
   - `attach_recent_files_menu()` でメニューに 1 行組み込み
   - 文言のカスタマイズ（タイトルのみ / 全項目）と `.qm` 翻訳連動
@@ -31,6 +31,9 @@ PySide6 の `QMainWindow` を継承した、実務向けの再利用可能なベ
   - UNC / ネットワークドライブでのフリーズを防ぐ**クリック時存在チェック**と自動削除
 - **テーマ切替**
   - Qt 6.5+ `QStyleHints.setColorScheme` による `System Default` / `Light` / `Dark` 切替と永続化
+  - カスタム適用フック（`set_theme_applier()` / `theme_applier=`）で `Fusion` スタイル・QSS・`pyside6-dark-theme` 等の外部テーマとも連携可能
+- **型チェック対応（PEP 561）**
+  - `py.typed` マーカー同梱済み
 
 ## インストール
 

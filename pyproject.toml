@@ -33,7 +33,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-pyside6_base_main_window = ["translations/*.qm", "translations/*.ts"]
+pyside6_base_main_window = ["py.typed", "translations/*.qm", "translations/*.ts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

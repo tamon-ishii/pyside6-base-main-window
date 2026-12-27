@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDockWidget, QMainWindow, QMenu, QSplitter, QTextEdit
+from PySide6.QtWidgets import QDockWidget, QMainWindow, QMenu, QSplitter, QTextEdit, QToolBar
 
 from pyside6_base_main_window import LayoutManager, SettingsStorage, SettingsStore
 
@@ -152,3 +152,77 @@ def test_ensure_on_screen_recovers_offscreen_window(qapp, tmp_path: Path) -> Non
     assert win.x() < 50000
     assert win.y() < 50000
     win.close()
+
+
+def test_layout_update_active_and_rename(qapp, tmp_path: Path) -> None:
+    win, _, dock_a, dock_b, _, mgr = _make_window(tmp_path)
+    win.show()
+    qapp.processEvents()
+
+    mgr.register_builtin_layout("Builtin")
+    mgr.capture_default_layout()
+    mgr.connect_modification_watchers()
+
+    # Save preset "Work" with dock_b visible, then hide dock_b and update in place
+    assert mgr.save_layout("Work") is True
+    dock_b.hide()
+    qapp.processEvents()
+    assert mgr.is_modified is True
+
+    assert mgr.update_active_layout() is True
+    assert mgr.is_modified is False
+
+    # Reset -> dock_b visible, reload "Work" -> dock_b hidden (updated snapshot took effect)
+    mgr.reset_to_default()
+    assert dock_b.isHidden() is False
+    assert mgr.load_layout("Work") is True
+    assert dock_b.isHidden() is True
+
+    # Rename "Work" -> "Coding" updates active_layout and preserves preset
+    assert mgr.rename_layout("Work", "Coding") is True
+    assert mgr.active_layout == "Coding"
+    assert mgr.list_user_layouts() == ["Coding"]
+
+    # Built-in names cannot be overwritten or renamed
+    assert mgr.rename_layout("Coding", "Builtin") is False
+    assert mgr.rename_layout("Builtin", "Other") is False
+    win.close()
+
+
+def test_incompatible_layouts_disabled_in_menu_and_purge(qapp, tmp_path: Path) -> None:
+    win, _, _, _, store, mgr_v1 = _make_window(tmp_path)
+    mgr_v1.save_layout("LegacyV1")
+
+    mgr_v2 = LayoutManager(window=win, store=store, layout_version=2)
+    mgr_v2.save_layout("CurrentV2")
+
+    parent_menu = QMenu()
+    menu = mgr_v2.attach_to_menu(parent_menu)
+    actions = {a.text(): a for a in menu.actions() if not a.isSeparator()}
+    legacy_act = next(a for text, a in actions.items() if text.startswith("LegacyV1"))
+    assert legacy_act.isEnabled() is False
+    assert "(Incompatible)" in legacy_act.text()
+
+    purged = mgr_v2.purge_incompatible_layouts()
+    assert purged == ["LegacyV1"]
+    assert mgr_v2.list_user_layouts() == ["CurrentV2"]
+    win.close()
+
+
+def test_toolbars_menu_and_maximized_offscreen_guard(qapp, tmp_path: Path) -> None:
+    win, _, _, _, _, mgr = _make_window(tmp_path)
+    tb = QToolBar("Main Toolbar", win)
+    tb.setObjectName("main_toolbar")
+    win.addToolBar(tb)
+
+    parent_menu = QMenu()
+    tb_menu = mgr.attach_toolbars_menu(parent_menu)
+    assert [a.text() for a in tb_menu.actions()] == ["Main Toolbar"]
+
+    # Maximized window should not be moved by _ensure_on_screen
+    win.setWindowState(Qt.WindowState.WindowMaximized)
+    pos_before = win.pos()
+    mgr._ensure_on_screen()
+    assert win.pos() == pos_before
+    win.close()
+

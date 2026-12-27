@@ -65,3 +65,22 @@ def test_update_json_merges_across_instances(qapp, tmp_path: Path) -> None:
 
     store_a.sync()
     assert store_a.get_json("items", {}) == {"from_a": 1, "from_b": 2}
+
+
+def test_qlockfile_exclusive_lock_for_ini(qapp, tmp_path: Path) -> None:
+    ini = tmp_path / "locked.ini"
+    store_a = SettingsStore("TestOrg", "LockApp", storage=SettingsStorage.INI, ini_path=ini)
+    store_b = SettingsStore("TestOrg", "LockApp", storage=SettingsStorage.INI, ini_path=ini)
+
+    assert store_a.lock_file_path == Path(f"{ini}.merge.lock")
+
+    with store_a.locked() as acquired_a:
+        assert acquired_a is True
+        assert store_a.lock_file_path.exists()
+        with store_b.locked(timeout_ms=0) as acquired_b:
+            assert acquired_b is False
+
+    # Lock released after exiting context
+    with store_b.locked(timeout_ms=100) as acquired_b_after:
+        assert acquired_b_after is True
+
